@@ -41,7 +41,7 @@
         <div class="upload-zone" id="upload-zone">
           <div>
             <strong>选择图片或拖拽到此处</strong>
-            <p>支持 Ctrl+V 粘贴 · 支持 PNG / JPG / WebP / GIF · 图片仅在本机处理，不会上传</p>
+            <p>支持 Ctrl+V 粘贴 · 自动本地 AI 抠图（人物 / 宠物照片均可）· 图片仅在本机处理，不会上传</p>
           </div>
           <button type="button" class="btn" id="btn-choose-image">浏览文件…</button>
           <input type="file" id="file-image" accept="image/*" hidden>
@@ -57,11 +57,13 @@
               <canvas id="preview-canvas" width="400" height="330"></canvas>
               <div class="canvas-empty" id="canvas-empty">尚未载入图片</div>
             </div>
+            <p class="hint" id="matting-status" style="margin:8px 2px 0">上传图片后自动在本地进行 AI 抠图</p>
             <div class="toolbar" id="brush-tools" hidden>
               <div class="seg" id="brush-mode"><button class="active" data-brush="erase">擦除多余</button><button data-brush="restore">恢复画面</button><button data-brush="none">关闭画笔</button></div>
               <label class="range-line compact">笔刷大小 <input type="range" id="brush-size" min="6" max="48" value="20"><span id="brush-size-val">20</span></label>
               <button class="btn ghost sm" id="btn-undo">撤销</button>
-              <button class="btn ghost sm" id="btn-reset-image">重做去背</button>
+              <button class="btn ghost sm" id="btn-ai-matting">AI 重新抠图</button>
+              <button class="btn ghost sm" id="btn-reset-image">恢复去背结果</button>
             </div>
           </div>
 
@@ -83,7 +85,7 @@
             <details class="more-box" id="more-box">
               <summary>高级选项（去背与精确尺寸）</summary>
               <div class="more-body">
-                <label class="check-line"><input type="checkbox" id="opt-matting" checked> 自动去除纯色背景</label>
+                <label class="check-line"><input type="checkbox" id="opt-matting" checked> 启用去背（默认 AI，调滑块切换为颜色去背）</label>
                 <label class="range-line">去背强度 <input type="range" id="opt-tolerance" min="10" max="120" value="46"><span id="tolerance-val">46</span></label>
                 <label class="range-line">边缘柔化 <input type="range" id="opt-feather" min="0" max="60" value="20"><span id="feather-val">20</span></label>
                 <label class="check-line"><input type="checkbox" id="opt-crop" checked> 自动裁掉透明留白</label>

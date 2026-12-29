@@ -16,6 +16,7 @@ const S = {
   pets: [], settings: {}, images: {}, selectedId: null,
   tab: "create", previewMode: "result",
   source: null, sourceImg: null, processed: null, processedBase: null,
+  aiResult: null, mattingEngine: "none", aiBusy: false,
   brushMode: "none", brushSize: 20, undoStack: [], painting: false,
   actionId: null, kfIndex: 0,
 };
@@ -123,24 +124,91 @@ function imageDataFrom(img, maxSide = 640) {
   return { width: w, height: h, data: ctx.getImageData(0, 0, w, h).data };
 }
 
-function loadSourceFromUrl(url) {
-  const img = new Image();
-  img.onload = () => {
-    S.sourceImg = img;
-    S.source = imageDataFrom(img, 640);
-    $("#canvas-empty").hidden = true;
-    $("#brush-tools").hidden = false;
-    S.brushMode = "erase";
-    $$("#brush-mode button").forEach((b) => b.classList.toggle("active", b.dataset.brush === "erase"));
-    reprocess();
-    toast("图片已载入，自动去背完成，可用画笔微调");
-  };
-  img.onerror = () => toast("图片读取失败，请换一张试试");
-  img.src = url;
+function setMattingStatus(text) {
+  const el = $("#matting-status");
+  if (el) el.textContent = text;
 }
 
+function imageDataToDataUrl(item) {
+  const c = document.createElement("canvas");
+  c.width = item.width; c.height = item.height;
+  c.getContext("2d").putImageData(new ImageData(item.data, item.width, item.height), 0, 0);
+  return c.toDataURL("image/png");
+}
+
+function loadImageAsync(url) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error("图片读取失败"));
+    img.src = url;
+  });
+}
+
+async function loadSourceFromUrl(url) {
+  let img;
+  try { img = await loadImageAsync(url); }
+  catch { return toast("图片读取失败，请换一张试试"); }
+  S.sourceImg = img;
+  S.source = imageDataFrom(img, 1024);
+  S.aiResult = null;
+  $("#canvas-empty").hidden = true;
+  $("#brush-tools").hidden = false;
+  S.brushMode = "erase";
+  $$("#brush-mode button").forEach((b) => b.classList.toggle("active", b.dataset.brush === "erase"));
+  await runAiMatting();
+}
+
+/** 主路径：本地 AI 抠图（rembg/U2-Net）；失败时自动降级为颜色阈值去背。 */
+async function runAiMatting() {
+  if (!S.source || S.aiBusy) return;
+  S.aiBusy = true;
+  setMattingStatus("正在进行本地 AI 抠图…（首次使用需下载约 176MB 模型）");
+  try {
+    const res = await ipcRenderer.invoke("image:matting", { dataUrl: imageDataToDataUrl(S.source), model: "u2net" });
+    if (res?.ok && res.image) {
+      const img = await loadImageAsync(res.image);
+      S.aiResult = imageDataFrom(img, 1024);
+      S.mattingEngine = "ai";
+      applyProcessed(S.aiResult);
+      setMattingStatus(`AI 抠图完成（${res.engine}），可用画笔微调边缘`);
+      toast("AI 抠图完成，已抠出主体，可用画笔微调");
+    } else {
+      S.aiResult = null;
+      S.mattingEngine = "color";
+      reprocess();
+      setMattingStatus("AI 抠图不可用，已自动降级为颜色去背：" + (res?.error || "未知原因"));
+      toast("AI 抠图不可用，已自动降级为颜色去背");
+    }
+  } catch (err) {
+    S.aiResult = null;
+    S.mattingEngine = "color";
+    reprocess();
+    setMattingStatus("AI 抠图失败，已自动降级为颜色去背：" + (err?.message || "未知原因"));
+    toast("AI 抠图失败，已自动降级为颜色去背");
+  } finally {
+    S.aiBusy = false;
+  }
+}
+
+function applyProcessed(item) {
+  let out = { width: item.width, height: item.height, data: Uint8ClampedArray.from(item.data) };
+  if ($("#opt-crop").checked) {
+    const cropped = autoCrop(out.data, out.width, out.height, 6);
+    out = { width: cropped.width, height: cropped.height, data: cropped.data };
+  }
+  S.processed = out;
+  S.processedBase = { width: out.width, height: out.height, data: Uint8ClampedArray.from(out.data) };
+  S.undoStack = [];
+  drawPreview();
+}
+
+/** AI 结果优先；手动调节去背滑块或颜色去背时走纯像素算法兜底。 */
 function reprocess() {
   if (!S.source) return;
+  if (S.mattingEngine === "ai" && S.aiResult && $("#opt-matting").checked) {
+    return applyProcessed(S.aiResult);
+  }
   let out = { width: S.source.width, height: S.source.height, data: Uint8ClampedArray.from(S.source.data) };
   if ($("#opt-matting").checked) {
     const res = removeBackground(out.data, out.width, out.height, {
@@ -151,14 +219,8 @@ function reprocess() {
     out.data = res.data;
     toast(res.alreadyTransparent ? "检测到透明底，已保留原有透明区域" : `已去除 ${Math.round(res.removed / (out.width * out.height) * 100)}% 背景`);
   }
-  if ($("#opt-crop").checked) {
-    const cropped = autoCrop(out.data, out.width, out.height, 6);
-    out = { width: cropped.width, height: cropped.height, data: cropped.data };
-  }
-  S.processed = out;
-  S.processedBase = { width: out.width, height: out.height, data: Uint8ClampedArray.from(out.data) };
-  S.undoStack = [];
-  drawPreview();
+  S.mattingEngine = "color";
+  applyProcessed(out);
 }
 
 function drawPreview() {
@@ -382,20 +444,23 @@ function bind() {
       if (!confirm(`确定删除「${pet?.name || "宠物"}」吗？`)) return;
       S.pets = await ipcRenderer.invoke("pet:delete", id);
       S.selectedId = S.pets[0]?.id || null;
-      S.source = null; S.processed = null;
+      S.source = null; S.processed = null; S.aiResult = null; S.mattingEngine = "none";
+      setMattingStatus("上传图片后自动在本地进行 AI 抠图");
       return refresh();
     }
     const card = e.target.closest("[data-pet]");
     if (card) {
       S.selectedId = card.dataset.pet;
-      S.source = null; S.sourceImg = null; S.processed = null; S.actionId = null;
+      S.source = null; S.sourceImg = null; S.processed = null; S.aiResult = null; S.mattingEngine = "none"; S.actionId = null;
+      setMattingStatus("上传图片后自动在本地进行 AI 抠图");
       await ipcRenderer.invoke("settings:save", { activePetId: S.selectedId });
       refresh();
     }
   });
 
   $("#btn-new-pet").addEventListener("click", () => {
-    S.selectedId = null; S.source = null; S.sourceImg = null; S.processed = null; S.actionId = null;
+    S.selectedId = null; S.source = null; S.sourceImg = null; S.processed = null; S.aiResult = null; S.mattingEngine = "none"; S.actionId = null;
+    setMattingStatus("上传图片后自动在本地进行 AI 抠图");
     $("#pet-name-input").value = "我的新桌宠";
     $("#opt-width").value = 140; $("#opt-height").value = 140;
     $("#width-val").textContent = "140px"; $("#height-val").textContent = "140px";
@@ -448,7 +513,13 @@ function bind() {
     $(`#${id}`).addEventListener("input", () => {
       $("#tolerance-val").textContent = $("#opt-tolerance").value;
       $("#feather-val").textContent = $("#opt-feather").value;
-      if (S.source) reprocess();
+      if (S.source) {
+        if (["opt-tolerance", "opt-feather", "opt-force", "opt-matting"].includes(id)) {
+          S.mattingEngine = "color";
+          setMattingStatus("颜色去背（手动调整强度）；点「AI 重新抠图」可切回 AI");
+        }
+        reprocess();
+      }
     });
   }
   $("#opt-width").addEventListener("input", () => {
@@ -485,7 +556,13 @@ function bind() {
     S.processed.data = prev;
     drawPreview();
   });
-  $("#btn-reset-image").addEventListener("click", () => { if (S.source) reprocess(); });
+  $("#btn-ai-matting").addEventListener("click", () => runAiMatting());
+  $("#btn-reset-image").addEventListener("click", () => {
+    if (!S.processedBase) return;
+    S.processed = { width: S.processedBase.width, height: S.processedBase.height, data: Uint8ClampedArray.from(S.processedBase.data) };
+    S.undoStack = [];
+    drawPreview();
+  });
 
   const pc = $("#preview-canvas");
   pc.addEventListener("mousedown", (e) => {
@@ -660,7 +737,8 @@ function bind() {
   });
 
   ipcRenderer.on("workshop:selectPet", (event, id) => {
-    S.selectedId = id; S.source = null; S.processed = null; S.actionId = null;
+    S.selectedId = id; S.source = null; S.processed = null; S.aiResult = null; S.mattingEngine = "none"; S.actionId = null;
+    setMattingStatus("上传图片后自动在本地进行 AI 抠图");
     refresh();
   });
   ipcRenderer.on("workshop:stateChanged", async () => {

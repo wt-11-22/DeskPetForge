@@ -6,8 +6,8 @@
   "main": "src/main.js",
   "scripts": {
     "start": "electron .",
-    "test": "node --test tests/actions.test.js tests/behavior.test.js tests/matting.test.js tests/presets.test.js tests/store.test.js",
-    "check": "node --check src/main.js && node --check src/pet/pet.js && node --check src/workshop/workshop.js && node --check src/core/store.js && node --check src/core/actions.js && node --check src/core/behavior.js && node --check src/core/matting.js && node --check src/core/presets.js"
+    "test": "node --test tests/actions.test.js tests/behavior.test.js tests/matting.test.js tests/presets.test.js tests/procedural.test.js tests/store.test.js",
+    "check": "node --check src/main.js && node --check src/pet/pet.js && node --check src/workshop/workshop.js && node --check src/core/store.js && node --check src/core/actions.js && node --check src/core/behavior.js && node --check src/core/matting.js && node --check src/core/presets.js && node --check src/core/procedural.js"
   },
   "devDependencies": {
     "electron": "35.7.5"

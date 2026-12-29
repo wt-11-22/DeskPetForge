@@ -3,6 +3,7 @@
 const { app, BrowserWindow, Tray, Menu, ipcMain, screen, nativeImage, dialog, globalShortcut } = require("electron");
 const path = require("node:path");
 const fs = require("node:fs");
+const { spawn } = require("node:child_process");
 const { createStore } = require("./core/store");
 const { makeIconPng } = require("./core/icon");
 const { clamp } = require("./core/matting");
@@ -45,6 +46,7 @@ function defaultPosition(pet) {
 
 function applyMouseMode(win, pet, settings) {
   const ignore = Boolean(settings.focusMode || pet.interactions?.clickThrough);
+  win._lastIgnore = ignore;
   try {
     win.setIgnoreMouseEvents(ignore, { forward: true });
   } catch {}
@@ -53,6 +55,17 @@ function applyMouseMode(win, pet, settings) {
   } catch {
     try { win.setAlwaysOnTop(pet.interactions?.alwaysOnTop !== false); } catch {}
   }
+}
+
+/** 宠物本体外（透明留白）点穿，本体上接鼠标；forward 保证视线跟随仍能收到移动事件。 */
+function updateMousePass(win, pet, settings, cursor) {
+  const [wx, wy] = win.getPosition();
+  const inBody = cursor.x >= wx + PAD && cursor.x <= wx + PAD + pet.size.width &&
+    cursor.y >= wy + PAD && cursor.y <= wy + PAD + pet.size.height;
+  const ignore = Boolean(settings.focusMode || pet.interactions?.clickThrough || !inBody);
+  if (win._lastIgnore === ignore) return;
+  win._lastIgnore = ignore;
+  try { win.setIgnoreMouseEvents(ignore, { forward: true }); } catch {}
 }
 
 function broadcastToPets(channel, payload) {
@@ -185,8 +198,11 @@ function startLoops() {
     else idleMs += 40;
     lastCursor = cursor;
     const display = displayWorkArea(cursor);
+    const state = store.loadState();
     for (const [id, win] of petWindows.entries()) {
       if (win.isDestroyed()) continue;
+      const pet = state.pets.find((p) => p.id === id);
+      if (pet) updateMousePass(win, pet, state.settings, cursor);
       const [wx, wy] = win.getPosition();
       win.webContents.send("cursor:update", {
         x: cursor.x, y: cursor.y, speed, idleMs, winPos: { x: wx, y: wy }, display,
@@ -210,7 +226,68 @@ function startLoops() {
   }, 15000);
 }
 
+/** 调用本地 Python + rembg(U2-Net) 做 AI 抠图；首个可用环境优先，缺依赖自动换下一个。 */
+function runAiMatting(dataUrl, model = "u2net") {
+  const custom = process.env.DESKPETFORGE_PYTHON;
+  const candidates = custom ? [custom] : ["py -3.11", "py -3.12", "py -3.10", "python3", "python"];
+  const script = path.join(__dirname, "..", "tools", "ai_matting.py");
+  const payload = JSON.stringify({ image: dataUrl, model });
+
+  return new Promise((resolve) => {
+    const tryCandidate = (idx) => {
+      if (idx >= candidates.length) {
+        return resolve({ ok: false, error: "未找到带 rembg 的 Python 环境，已改用颜色去背" });
+      }
+      const [cmd, ...preArgs] = candidates[idx].trim().split(/\s+/);
+      let child;
+      try {
+        child = spawn(cmd, [...preArgs, script], { windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
+      } catch {
+        return tryCandidate(idx + 1);
+      }
+      let out = "";
+      let err = "";
+      let settled = false;
+      const finish = (value) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve(value);
+      };
+      const timer = setTimeout(() => {
+        try { child.kill(); } catch {}
+        finish({ ok: false, error: "AI 抠图超时（首次需下载约 176MB 模型）" });
+      }, 300000);
+
+      child.stdout.on("data", (d) => { out += d.toString(); });
+      child.stderr.on("data", (d) => { err += d.toString(); });
+      child.on("error", () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        tryCandidate(idx + 1);
+      });
+      child.on("close", () => {
+        if (settled) return;
+        try {
+          const parsed = JSON.parse(out.trim());
+          const missingDep = /ModuleNotFoundError|No module named/i.test(parsed.error || "");
+          if (parsed.ok || !missingDep || idx + 1 >= candidates.length) return finish(parsed);
+          finish(null);
+          tryCandidate(idx + 1);
+        } catch {
+          finish({ ok: false, error: (err || out).trim().slice(-300) || "AI 抠图进程未返回结果" });
+        }
+      });
+      child.stdin.end(payload);
+    };
+    tryCandidate(0);
+  });
+}
+
 function registerIpc() {
+  ipcMain.handle("image:matting", async (_event, { dataUrl, model }) => runAiMatting(dataUrl, model));
+
   ipcMain.handle("state:get", () => {
     const state = store.loadState();
     const images = {};

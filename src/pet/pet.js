@@ -3,6 +3,7 @@
 const { ipcRenderer } = require("electron");
 const { evaluateAction, isActionFinished } = require("../core/actions");
 const { tick, reactionFor, pickLine } = require("../core/behavior");
+const { breathing, gazeTarget, smoothGaze, createFling, stepFling } = require("../core/procedural");
 
 const PAD = 88;
 const canvas = document.getElementById("stage");
@@ -26,6 +27,10 @@ let lastTick = performance.now();
 let lastEventAt = { hover: 0, idle: 0, follow: 0, click: 0 };
 let frameNo = 0;
 let audioCtx = null;
+let gaze = { tilt: 0, dx: 0, dy: 0, strength: 0 };
+let fling = null;
+let procFrame = { scaleX: 1, scaleY: 1, tilt: 0 };
+let dragSamples = [];
 
 function playSound(kind) {
   if (!settings.soundEnabled || !kind) return;
@@ -118,11 +123,17 @@ function drawOnce(now = performance.now()) {
   if (!pet) return;
 
   const progress = currentAction ? (now - currentAction.startedAt) / currentAction.def.duration : 0;
-  const tr = currentAction ? evaluateAction(currentAction.def, progress) : evaluateAction(getAction("breathe"), now / 2600);
+  const tr = currentAction
+    ? evaluateAction(currentAction.def, progress)
+    : { x: 0, y: 0, scale: 1, rotate: 0, opacity: pet.opacity ?? 1, flipX: false };
+  const br = breathing(now, { amplitude: settings.procedural === false ? 0 : 0.035 });
+  const sx = tr.scale * br.scaleX * (fling ? procFrame.scaleX : 1);
+  const sy = tr.scale * br.scaleY * (fling ? procFrame.scaleY : 1);
+  const rot = (tr.rotate || 0) + gaze.tilt + (fling ? procFrame.tilt : 0);
   const pw = pet.size.width;
   const ph = pet.size.height;
-  const cx = w / 2 + tr.x;
-  const cy = h / 2 + tr.y;
+  const cx = w / 2 + tr.x + gaze.dx;
+  const cy = h / 2 + tr.y + br.offsetY + gaze.dy;
 
   // 脚下的柔和投影，让宠物像贴纸一样浮在桌面上
   ctx.save();
@@ -139,8 +150,8 @@ function drawOnce(now = performance.now()) {
   ctx.save();
   ctx.globalAlpha = tr.opacity;
   ctx.translate(cx, cy + ph / 2);
-  ctx.rotate((tr.rotate || 0) * Math.PI / 180);
-  ctx.scale((tr.flipX ? -1 : 1) * tr.scale, tr.scale);
+  ctx.rotate(rot * Math.PI / 180);
+  ctx.scale((tr.flipX ? -1 : 1) * sx, sy);
   if (image && image.complete && image.naturalWidth > 0) {
     const ratio = Math.min(pw / image.naturalWidth, ph / image.naturalHeight);
     const dw = image.naturalWidth * ratio;
@@ -175,6 +186,17 @@ function loop(now) {
       if (Math.hypot(nx - winPos.x, ny - winPos.y) > 3) dragMoved = true;
       winPos = { x: nx, y: ny };
       ipcRenderer.send("pet:position", { id: pet.id, x: nx, y: ny });
+    } else if (fling) {
+      const f = stepFling(fling.state, dt);
+      fling.state = f.state;
+      winPos = { x: f.x, y: f.y };
+      procFrame = { scaleX: f.scaleX, scaleY: f.scaleY, tilt: f.tilt };
+      ipcRenderer.send("pet:position", { id: pet.id, x: f.x, y: f.y });
+      if (f.landed) {
+        ipcRenderer.send("pet:savePosition", { id: pet.id, x: f.x, y: f.y });
+        fling = null;
+        procFrame = { scaleX: 1, scaleY: 1, tilt: 0 };
+      }
     } else if (Math.abs(res.x - bounds.x) > 0.15 || Math.abs(res.y - bounds.y) > 0.15) {
       const nx = res.x - PAD;
       const ny = res.y - PAD;
@@ -182,7 +204,10 @@ function loop(now) {
       ipcRenderer.send("pet:position", { id: pet.id, x: nx, y: ny });
     }
 
-    for (const ev of res.events) {
+    const center = { x: winPos.x + PAD + pet.size.width / 2, y: winPos.y + PAD + pet.size.height / 2 };
+    gaze = smoothGaze(gaze, gazeTarget(cursor, center, Math.max(180, pet.interactions?.proximityRadius || 240)), dt);
+
+    if (!fling) for (const ev of res.events) {
       const cooldown = ev.reason === "idle" ? 14000 : ev.reason === "follow" ? 1400 : 2600;
       if (now - (lastEventAt[ev.reason] || 0) > cooldown) {
         lastEventAt[ev.reason] = now;
@@ -243,6 +268,10 @@ ipcRenderer.on("cursor:update", (event, payload) => {
   cursor = payload;
   if (payload.winPos) winPos = payload.winPos;
   if (payload.display) screenInfo = payload.display;
+  if (dragging) {
+    dragSamples.push({ x: cursor.x, y: cursor.y, t: performance.now() });
+    if (dragSamples.length > 5) dragSamples.shift();
+  }
 });
 ipcRenderer.on("pet:bubble", (event, { text }) => showBubble(text, 4200));
 ipcRenderer.on("pet:command", (event, { kind }) => {
@@ -278,9 +307,24 @@ window.addEventListener("mouseup", (e) => {
     ipcRenderer.send("pet:interact", { id: pet.id, kind: "click" });
     lastEventAt.click = performance.now();
   } else {
-    ipcRenderer.send("pet:savePosition", { id: pet.id, x: winPos.x, y: winPos.y });
+    const last = dragSamples[dragSamples.length - 1];
+    const prev = dragSamples[Math.max(0, dragSamples.length - 3)];
+    const span = last && prev ? Math.max(16, last.t - prev.t) : 100;
+    const vx = last && prev ? (last.x - prev.x) / span : 0;
+    const vy = last && prev ? (last.y - prev.y) / span : 0;
+    if (pet.interactions?.physics !== false && Math.hypot(vx, vy) > 0.35) {
+      const floorY = screenInfo.y + screenInfo.height - pet.size.height - PAD * 2 - 6;
+      fling = createFling({
+        x: winPos.x, y: winPos.y, vx, vy, floorY,
+        minX: screenInfo.x - pet.size.width + 10,
+        maxX: screenInfo.x + screenInfo.width - pet.size.width - 10,
+      });
+    } else {
+      ipcRenderer.send("pet:savePosition", { id: pet.id, x: winPos.x, y: winPos.y });
+    }
   }
   dragOffset = null;
+  dragSamples = [];
 });
 
 canvas.addEventListener("dblclick", () => {
