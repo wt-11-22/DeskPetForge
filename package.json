@@ -1,0 +1,17 @@
+{
+  "name": "deskpetforge",
+  "productName": "桌宠工坊 DeskPetForge",
+  "version": "0.1.0",
+  "description": "一张图片生成可自定义的桌面宠物，与鼠标实时互动，尺寸与动作自由 DIY",
+  "main": "src/main.js",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test tests/*.test.js",
+    "check": "node --check src/main.js && node --check src/pet/pet.js && node --check src/workshop/workshop.js && node --check src/core/store.js && node --check src/core/actions.js && node --check src/core/behavior.js && node --check src/core/matting.js && node --check src/core/presets.js"
+  },
+  "devDependencies": {
+    "electron": "35.7.5"
+  },
+  "license": "MIT",
+  "private": true
+}

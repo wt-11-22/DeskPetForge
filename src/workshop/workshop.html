@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8">
+<title>桌宠工坊 · DeskPetForge</title>
+<link rel="stylesheet" href="workshop.css">
+</head>
+<body>
+<div class="app">
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-title">桌宠工坊</span>
+      <span class="ver">DeskPetForge v0.2.0</span>
+    </div>
+    <div class="top-actions">
+      <label class="switch-line" title="Alt+F"><input type="checkbox" id="focus-mode"><span>专注模式</span></label>
+      <button class="btn ghost sm" id="theme-toggle" title="切换深浅主题">切换主题</button>
+      <button class="btn ghost sm" id="btn-help">使用说明</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside class="sidebar">
+      <div class="side-head"><h2>我的桌宠</h2><span id="pet-count">0 只</span></div>
+      <div class="pet-list" id="pet-list"></div>
+      <div class="side-foot">
+        <button class="btn primary full" id="btn-new-pet">新建宠物</button>
+        <button class="btn full" id="btn-import">导入分享包</button>
+      </div>
+    </aside>
+
+    <main class="center">
+      <div class="tabs" id="main-tabs">
+        <button class="tab active" data-tab="create">创建宠物</button>
+        <button class="tab" data-tab="interact">鼠标互动</button>
+        <button class="tab" data-tab="actions">动作编辑</button>
+        <button class="tab" data-tab="tools">工具与设置</button>
+      </div>
+
+      <section class="tab-pane active" id="pane-create">
+        <div class="upload-zone" id="upload-zone">
+          <div>
+            <strong>选择图片或拖拽到此处</strong>
+            <p>支持 Ctrl+V 粘贴 · 支持 PNG / JPG / WebP / GIF · 图片仅在本机处理，不会上传</p>
+          </div>
+          <button type="button" class="btn" id="btn-choose-image">浏览文件…</button>
+          <input type="file" id="file-image" accept="image/*" hidden>
+        </div>
+
+        <div class="editor-grid">
+          <div class="panel">
+            <div class="panel-head">
+              <h3>图片预览</h3>
+              <div class="seg" id="preview-mode"><button class="active" data-mode="result">去背效果</button><button data-mode="original">原图</button></div>
+            </div>
+            <div class="canvas-wrap checker" id="preview-wrap">
+              <canvas id="preview-canvas" width="400" height="330"></canvas>
+              <div class="canvas-empty" id="canvas-empty">尚未载入图片</div>
+            </div>
+            <div class="toolbar" id="brush-tools" hidden>
+              <div class="seg" id="brush-mode"><button class="active" data-brush="erase">擦除多余</button><button data-brush="restore">恢复画面</button><button data-brush="none">关闭画笔</button></div>
+              <label class="range-line compact">笔刷大小 <input type="range" id="brush-size" min="6" max="48" value="20"><span id="brush-size-val">20</span></label>
+              <button class="btn ghost sm" id="btn-undo">撤销</button>
+              <button class="btn ghost sm" id="btn-reset-image">重做去背</button>
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-head"><h3>基本设置</h3></div>
+            <div class="field"><label for="pet-name-input">宠物名称</label><input id="pet-name-input" maxlength="30" placeholder="输入名称"></div>
+            <label class="range-line">宽度 <input type="range" id="opt-width" min="24" max="320" value="140"><span id="width-val">140px</span></label>
+            <div class="field" style="margin-top:12px">
+              <label for="opt-personality">性格（决定与鼠标的互动方式）</label>
+              <select id="opt-personality"></select>
+              <div class="personality-pills" id="personality-pills"></div>
+              <p class="hint" id="personality-hint"></p>
+            </div>
+            <div class="form-actions">
+              <button class="btn primary" id="btn-save-pet">保存到桌面</button>
+              <button class="btn" id="btn-feed">投喂</button>
+            </div>
+
+            <details class="more-box" id="more-box">
+              <summary>高级选项（去背与精确尺寸）</summary>
+              <div class="more-body">
+                <label class="check-line"><input type="checkbox" id="opt-matting" checked> 自动去除纯色背景</label>
+                <label class="range-line">去背强度 <input type="range" id="opt-tolerance" min="10" max="120" value="46"><span id="tolerance-val">46</span></label>
+                <label class="range-line">边缘柔化 <input type="range" id="opt-feather" min="0" max="60" value="20"><span id="feather-val">20</span></label>
+                <label class="check-line"><input type="checkbox" id="opt-crop" checked> 自动裁掉透明留白</label>
+                <label class="check-line"><input type="checkbox" id="opt-force"> 强制重新去背（透明底被误判时）</label>
+                <div class="group-title">精确尺寸</div>
+                <label class="range-line">高度 <input type="range" id="opt-height" min="24" max="400" value="140"><span id="height-val">140px</span></label>
+                <label class="check-line"><input type="checkbox" id="opt-lock" checked> 锁定宽高比例</label>
+              </div>
+            </details>
+          </div>
+        </div>
+      </section>
+
+      <section class="tab-pane" id="pane-interact">
+        <div class="card-grid">
+          <div class="panel">
+            <div class="panel-head"><h3>鼠标互动</h3></div>
+            <div id="interact-switches" class="switch-grid"></div>
+            <label class="range-line">感应范围 <input type="range" id="opt-radius" min="50" max="360" value="150"><span id="radius-val">150</span></label>
+            <label class="range-line">跟随距离 <input type="range" id="opt-keep" min="24" max="220" value="56"><span id="keep-val">56</span></label>
+            <label class="range-line">不透明度 <input type="range" id="opt-opacity" min="30" max="100" value="100"><span id="opacity-val">100%</span></label>
+            <div class="form-actions"><button class="btn primary" id="btn-save-interact">保存互动设置</button></div>
+          </div>
+          <div class="panel">
+            <div class="panel-head"><h3>气泡台词</h3><span class="muted">每行一句，随机显示</span></div>
+            <div class="field"><label>鼠标靠近时</label><textarea id="lines-hover" rows="3"></textarea></div>
+            <div class="field"><label>点击时</label><textarea id="lines-click" rows="3"></textarea></div>
+            <div class="field"><label>闲置时</label><textarea id="lines-idle" rows="3"></textarea></div>
+            <div class="field"><label>投喂时</label><textarea id="lines-feed" rows="3"></textarea></div>
+            <div class="form-actions"><button class="btn" id="btn-save-lines">保存台词</button></div>
+          </div>
+        </div>
+        <div class="stats-strip" id="stats-strip"></div>
+      </section>
+
+      <section class="tab-pane" id="pane-actions">
+        <div class="action-layout">
+          <div class="action-left">
+            <div class="panel action-preview checker-sm"><canvas id="action-canvas" width="220" height="200"></canvas><span id="action-preview-name"></span></div>
+            <div class="panel">
+              <div class="panel-head"><h3>动作列表</h3><button class="btn sm" id="btn-new-action">新建动作</button></div>
+              <div class="action-list" id="action-list"></div>
+            </div>
+          </div>
+          <div class="panel action-editor" id="action-editor">
+            <div class="panel-head"><h3>编辑动作</h3></div>
+            <div class="field"><label for="act-name">动作名称</label><input id="act-name" maxlength="24"></div>
+            <div class="row2">
+              <div class="field"><label for="act-duration">时长 (ms)</label><input id="act-duration" type="number" min="80" max="20000" step="50"></div>
+              <div class="field"><label for="act-easing">缓动函数</label><select id="act-easing"></select></div>
+            </div>
+            <div class="row2">
+              <div class="field"><label for="act-trigger">触发条件</label><select id="act-trigger"></select></div>
+              <div class="field"><label for="act-sound">音效</label><select id="act-sound"><option value="">无</option><option value="pop">啵</option><option value="bell">铃</option><option value="purr">呼噜</option><option value="boop">啵呜</option><option value="yum">啊呜</option></select></div>
+            </div>
+            <label class="check-line"><input type="checkbox" id="act-loop"> 循环播放</label>
+            <div class="field" style="margin-top:12px"><label for="act-bubble">播放时气泡台词</label><input id="act-bubble" maxlength="60" placeholder="可选"></div>
+            <div class="group-title">关键帧时间轴 <button class="btn ghost xs" id="btn-add-kf">添加关键帧</button></div>
+            <div class="timeline" id="timeline"></div>
+            <div class="kf-editor" id="kf-editor">
+              <div class="field"><label>时间位置 <span id="kf-t-val"></span></label><input type="range" id="kf-t" min="0" max="1" step="0.01"></div>
+              <div class="row3">
+                <div class="field"><label>位移 X</label><input type="number" id="kf-x" step="1"></div>
+                <div class="field"><label>位移 Y</label><input type="number" id="kf-y" step="1"></div>
+                <div class="field"><label>缩放</label><input type="number" id="kf-scale" min="0.05" max="4" step="0.05"></div>
+              </div>
+              <div class="row3">
+                <div class="field"><label>旋转 (°)</label><input type="number" id="kf-rotate" step="1"></div>
+                <div class="field"><label>不透明度</label><input type="number" id="kf-opacity" min="0" max="1" step="0.05"></div>
+                <label class="check-line"><input type="checkbox" id="kf-flip"> 水平翻转</label>
+              </div>
+              <button class="btn ghost xs" id="btn-del-kf">删除此关键帧</button>
+            </div>
+            <div class="form-actions"><button class="btn primary" id="btn-save-action">保存动作</button></div>
+          </div>
+        </div>
+      </section>
+
+      <section class="tab-pane" id="pane-tools">
+        <div class="card-grid">
+          <div class="panel">
+            <div class="panel-head"><h3>定时提醒</h3><span class="muted">通过宠物气泡提醒</span></div>
+            <div id="reminder-list"></div>
+            <button class="btn sm" id="btn-add-reminder">添加提醒</button>
+          </div>
+          <div class="panel">
+            <div class="panel-head"><h3>分享与系统</h3></div>
+            <button class="btn full" id="btn-export">导出当前宠物分享包</button>
+            <label class="check-line" style="margin-top:14px"><input type="checkbox" id="opt-autostart"> 开机自动启动</label>
+            <div class="shortcut-box">
+              <h4>快捷键与操作</h4>
+              <p><b>Alt + F</b> 专注模式（宠物暂停互动）</p>
+              <p><b>Alt + P</b> 显示 / 隐藏所有宠物</p>
+              <p><b>Alt + W</b> 打开工坊窗口</p>
+              <p><b>拖动宠物</b> 移动位置 · <b>单击</b> 互动 · <b>右键</b> 菜单 · <b>双击</b> 编辑</p>
+            </div>
+            <div class="form-actions"><button class="btn ghost sm" id="btn-quit">退出程序</button></div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+</div>
+<div class="toast" id="toast" hidden></div>
+<script src="workshop.js"></script>
+</body>
+</html>
